@@ -1,0 +1,165 @@
+---
+title: "Machine Learning - TripAdvisor Restaurants"
+format:   
+  pdf:
+    code-link: true
+    self-contained: true
+editor: visual
+author: 
+  - Philipp Weigel
+  - Paul Pawlin
+date: today
+---
+# Task
+The project goal is to train and compare several machine learning methods, either for classification or regression. The dataset we used for this project can be found here: https://www.kaggle.com/datasets/damienbeneschi/krakow-ta-restaurans-data-raw
+
+## Load libraries
+
+```{r}
+library(dplyr)
+library(caret)
+library(randomForest)
+library(ggplot2)
+library(rpart)
+library(e1071)
+library(partykit)
+library(MASS)
+library(Metrics)
+library(tidyverse)
+```
+
+
+## Read data from csv file
+
+```{r}
+data <- read.csv('data/TA_restaurants_curated.csv', sep = ',')
+
+summary(data)
+```
+
+# Data exploration
+
+```{r}
+nrow(data) 
+### Since 125.527 rows are too much, we are going to use only the first 2000 rows
+data <- data[1:2000,]
+```
+
+## Check for null values in dataframe
+```{r}
+any(is.na(data))
+sum(is.na(data))
+(sum(is.na(data)) / nrow(data)) * 100
+```
+## Remove na values from dataset
+
+```{r}
+#Remove na values in dataframe
+data <- na.omit(data)
+```
+
+## Modify dataset
+
+### Remove unnessary columns
+
+We want to remove the columns and 'X' (id), 'URL_TA' and 'ID_TA' since they are not relevant for our machine learning models.
+
+```{r}
+data <- subset(data, select = -c(X, URL_TA, ID_TA))
+
+
+```
+
+## Rename columns and adapt values
+```{r}
+data <- data %>% rename("CuisineStyle" = "Cuisine.Style",
+                "PriceRange" = "Price.Range",
+                "NumberofReviews" = "Number.of.Reviews")
+```
+
+```{r}
+data <- data %>% mutate(PriceRange = replace(PriceRange,PriceRange == "$", 'low'))
+data <- data %>% mutate(PriceRange = replace(PriceRange,PriceRange == "$$ - $$$", 'medium'))
+data <- data %>% mutate(PriceRange = replace(PriceRange,PriceRange == "$$$$", 'high'))
+
+data <- data %>% filter(PriceRange != "")
+```
+
+# Visualization
+```{r}
+ggplot(data, aes(x=Rating, y=NumberofReviews, color=PriceRange)) + geom_point()
+```
+As we can see from the graph, the majority of restaurants have a rating at around 4.0 to 4.5 and have a medium price range. Theser restaurants also have a high number of reviews. The restaurant with the highest rating 5.0 and lowest rating 3.5, have a lower number of reviews. 
+
+# Building the machine models
+
+## Linear regression model
+
+### Part dataset into training and test data
+```{r}
+set.seed(123)
+
+
+indices <- createDataPartition(data$Rating, p = 0.8, list = FALSE)
+data_train <- data[indices, ]
+data_test <- data[-indices, ]
+```
+
+## Create a linear regression and a gknn model and compare them
+```{r}
+lm_model <- lm(Rating ~ NumberofReviews, data= data_train)
+knnreg_model <- gknn(Rating ~ NumberofReviews, data= data_train)
+```
+
+```{r}
+pred_lm <- predict(lm_model, newdata = data_test)
+pred_knnreg <- predict(knnreg_model, newdata = data_test)
+```
+
+```{r}
+rbind(lm = postResample(pred_lm, data_test$Rating),
+knn = postResample(pred_knnreg, data_test$Rating))
+```
+
+## Evaluation:
+Based on the information provided, it seems that the Lm model (Linear Regression) has a lower Root Mean Squared Error (RMSE) and Mean Absolute Error (MAE) than the KNN model. Concerning the Rsquared column, both the Lm and Knn models have very low R-squared values, indicating that the models do not fit the data well. Overall, based on the information provided, the Lm model seems to perform slightly better than the Knn model, since it has lower values of RMSE and MAE.
+ 
+# Classification
+
+## Create a naiveBayes and a randomForest model and compare them
+
+```{r}
+naive_model = naiveBayes(PriceRange ~ NumberofReviews, data = data_train)
+rf_model = randomForest(as.factor(PriceRange) ~ NumberofReviews, data = data_train)
+
+pred_naive = predict(naive_model, newdata= data_test)
+pred_rf = predict(rf_model, newdata= data_test)
+```
+
+```{r}
+rbind(naive = postResample(pred_naive, as.factor(data_test$PriceRange)),
+rf = postResample(pred_rf, as.factor(data_test$PriceRange)))
+```
+
+As we can see the Naive Bayes model has a higher accuracy than the Random Forest model. However the Kappa value for the Naive Bayes and Random Forest model is very small, indicating that the predictions of the model are similar to those that would be made by chance.
+
+## Create a knn model and determine the best k value (Tuning hyperparameters)
+
+```{r}
+set.seed(4711)
+model_knn = train(PriceRange ~ NumberofReviews, data = data_train, "knn",
+preProcess = c("scale", "center"),
+trControl = trainControl(method = "LGOCV", number = 35, p = 2/3),
+tuneGrid = expand.grid(k = 1:35))
+model_knn
+```
+
+As we can see, the best value for k is 33.
+```{r}
+plot(model_knn)
+```
+
+Average confusion matrix for best model:
+```{r}
+confusionMatrix(model_knn)
+```
